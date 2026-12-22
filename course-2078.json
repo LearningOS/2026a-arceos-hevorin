@@ -2,8 +2,8 @@
   "schema": 1,
   "courseId": 2078,
   "repository": "LearningOS/2026a-arceos-hevorin",
-  "commit": "ef4c8e1b4255c146a142639333370cd0c6e77969",
-  "score": 400,
+  "commit": "4620b4fbebda0e8fada0e260346e265369a4c8b6",
+  "score": 500,
   "totalScore": 600,
   "exercises": [
     {
@@ -37,8 +37,8 @@
     {
       "name": "sys_map",
       "max": 100,
-      "score": 0,
-      "status": "fail",
+      "score": 100,
+      "status": "pass",
       "exitCode": 0
     },
     {
@@ -50,9 +50,9 @@
     }
   ],
   "student": "hevorin",
-  "runId": "50991164005",
+  "runId": "50991931546",
   "runAttempt": "1",
   "upload": {
-    "status": "accepted"
+    "status": "pending"
   }
 }
