@@ -55,7 +55,14 @@ extern crate alloc;
 
 #[cfg(feature = "alloc")]
 #[doc(no_inline)]
-pub use alloc::{boxed, collections, format, string, vec};
+pub use alloc::{boxed, format, string, vec};
+
+/// Collection types, re-exporting [`alloc::collections`] plus [`HashMap`].
+///
+/// `HashMap` is not part of `alloc` because a std-style map needs OS entropy to
+/// seed its hasher. See [`collections::HashMap`] for the `no_std` variant.
+#[cfg(feature = "alloc")]
+pub mod collections;
 
 #[doc(no_inline)]
 pub use core::{arch, cell, cmp, hint, marker, mem, ops, ptr, slice, str};
