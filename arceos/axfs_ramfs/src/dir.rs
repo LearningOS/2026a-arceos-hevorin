@@ -67,6 +67,34 @@ impl DirNode {
         children.remove(name);
         Ok(())
     }
+
+    /// Renames the entry `src_name` to `dst_name` in this directory.
+    ///
+    /// Only a plain rename within the same directory is supported; moving a node
+    /// across directories is not. The renamed node keeps its content and inode,
+    /// so its data stays readable under the new name.
+    fn rename_node(&self, src_name: &str, dst_name: &str) -> VfsResult {
+        if src_name == dst_name {
+            // Nothing to do, but the source must still exist.
+            return self
+                .children
+                .read()
+                .contains_key(src_name)
+                .then_some(())
+                .ok_or(VfsError::NotFound);
+        }
+        // Take the source out first: this fails with `NotFound` when the source
+        // is absent, and removes the node from the map in one atomic step.
+        let node = self
+            .children
+            .write()
+            .remove(src_name)
+            .ok_or(VfsError::NotFound)?;
+        // Re-inserting under the new name overwrites a same-named entry, which
+        // matches POSIX rename semantics.
+        self.children.write().insert(dst_name.into(), node);
+        Ok(())
+    }
 }
 
 impl VfsNodeOps for DirNode {
@@ -163,6 +191,34 @@ impl VfsNodeOps for DirNode {
         } else {
             self.remove_node(name)
         }
+    }
+
+    fn rename(&self, src_path: &str, dst_path: &str) -> VfsResult {
+        log::debug!("rename at ramfs: {} -> {}", src_path, dst_path);
+
+        // `src_path` is relative to this directory: `RootDirectory::lookup_mounted_fs`
+        // has already stripped the mount point prefix (e.g. "/tmp/f1" -> "/f1"),
+        // so the parent of the source is always `self`.
+        let (src_name, src_rest) = split_path(src_path);
+        if src_name.is_empty() || src_name == "." || src_name == ".." {
+            return Err(VfsError::InvalidInput);
+        }
+        // A trailing component on the source would mean "rename into a
+        // subdirectory", which is a move and thus not supported.
+        if src_rest.is_some() {
+            return Err(VfsError::Unsupported);
+        }
+
+        // `dst_path` is NOT stripped by the caller: it still carries the full
+        // path (e.g. "/tmp/f2"). Only its last component is the new file name,
+        // the directory part must be ignored rather than resolved.
+        let dst_trimmed = dst_path.trim_end_matches('/');
+        let dst_name = dst_trimmed.rsplit('/').next().unwrap_or("");
+        if dst_name.is_empty() || dst_name == "." || dst_name == ".." {
+            return Err(VfsError::InvalidInput);
+        }
+
+        self.rename_node(src_name, dst_name)
     }
 
     axfs_vfs::impl_vfs_dir_default! {}
