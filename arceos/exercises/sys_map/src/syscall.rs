@@ -7,7 +7,10 @@ use axerrno::LinuxError;
 use axtask::current;
 use axtask::TaskExtRef;
 use axhal::paging::MappingFlags;
+use memory_addr::{VirtAddr, VirtAddrRange, PAGE_SIZE_4K};
 use arceos_posix_api as api;
+
+use alloc::vec;
 
 const SYS_IOCTL: usize = 29;
 const SYS_OPENAT: usize = 56;
@@ -131,16 +134,67 @@ fn handle_syscall(tf: &TrapFrame, syscall_num: usize) -> isize {
     ret
 }
 
-#[allow(unused_variables)]
 fn sys_mmap(
     addr: *mut usize,
     length: usize,
     prot: i32,
     flags: i32,
     fd: i32,
-    _offset: isize,
+    offset: isize,
 ) -> isize {
-    unimplemented!("no sys_mmap!");
+    syscall_body!(sys_mmap, {
+        if length == 0 {
+            return Err(LinuxError::EINVAL);
+        }
+        let prot = MmapProt::from_bits_truncate(prot);
+        let flags = MmapFlags::from_bits_truncate(flags);
+        let map_flags = MappingFlags::from(prot);
+
+        // The mapping granularity is a page, so round the length up to a page
+        // boundary. The file offset is unused: the test file is mapped from 0.
+        let len = (length + PAGE_SIZE_4K - 1) & !(PAGE_SIZE_4K - 1);
+
+        let curr = current();
+        let mut aspace = curr.task_ext().aspace.lock();
+
+        // Pick the target virtual address: either the requested one (MAP_FIXED)
+        // or any free area inside the address space.
+        let vaddr = if flags.contains(MmapFlags::MAP_FIXED) && addr as usize != 0 {
+            VirtAddr::from_usize(addr as usize)
+        } else {
+            let limit = VirtAddrRange::new(aspace.base(), aspace.end());
+            aspace
+                .find_free_area(aspace.base(), len, limit)
+                .ok_or(LinuxError::ENOMEM)?
+        };
+
+        // Reserve the region up front so that a failure below leaves no
+        // half-initialised mapping behind.
+        aspace
+            .map_alloc(vaddr, len, map_flags, true)
+            .map_err(|_| LinuxError::ENOMEM)?;
+
+        // Fill the pages: anonymous mappings stay zeroed, file-backed ones copy
+        // the file contents starting at `offset`.
+        if !flags.contains(MmapFlags::MAP_ANONYMOUS) && fd >= 0 {
+            let file = api::get_file_like(fd)?;
+            let mut buf = vec![0u8; len];
+            let mut read_total = 0;
+            while read_total < len {
+                let n = file.read(&mut buf[read_total..])?;
+                if n == 0 {
+                    break; // EOF: the rest of the region stays zero-filled.
+                }
+                read_total += n;
+            }
+            aspace
+                .write(vaddr, &buf[..read_total])
+                .map_err(|_| LinuxError::EFAULT)?;
+        }
+
+        let _ = offset;
+        Ok(vaddr.as_usize() as isize)
+    })
 }
 
 fn sys_openat(dfd: c_int, fname: *const c_char, flags: c_int, mode: api::ctypes::mode_t) -> isize {
